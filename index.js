@@ -218,6 +218,45 @@ async function startBot() {
         });
     };
 
+    const processYtCommand = async (from, currentSession, inputCmd) => {
+        let url = (inputCmd || '').trim().split(/\s+/)[0];
+        if (!url) {
+            await sendMessageSafe(from, { text: `❌ *YT MODE:* Please provide a YouTube URL.\nExample: \`.yt https://www.youtube.com/shorts/xxxx\`` });
+            return;
+        }
+        if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+
+        const videosDir = '/home/ubuntu/Downloads/yt-videos';
+        try { fs.mkdirSync(videosDir, { recursive: true }); } catch (e) {}
+
+        const currentTaskId = Date.now();
+        const taskObj = { id: currentTaskId, name: url.slice(0, 25), progress: 10, statusMsg: 'Downloading...', process: null, wasKilled: false, mode: 'yt' };
+        currentSession.tasks.push(taskObj);
+
+        await sendMessageSafe(from, { text: `🎬 *YT MODE:* Downloading \`${url}\`\n📂 Saving to: \`${videosDir}\`...` });
+
+        const safeUrl = url.replace(/'/g, "'\\''");
+        const safeDir = videosDir.replace(/'/g, "'\\''");
+        const runCmd = `yt2file -u '${safeUrl}' -o '${safeDir}' -s 2>&1`;
+
+        const child = exec(runCmd, { cwd: currentSession.cwd, maxBuffer: 1024 * 1024 * 10 }, async (err, stdout, stderr) => {
+            currentSession.tasks = currentSession.tasks.filter(t => t.id !== currentTaskId);
+            if (taskObj.wasKilled) return;
+
+            const output = (stdout || '') + (stderr || '');
+            const doneMatch = output.match(/Done:\s*(.+)/);
+            if (doneMatch) {
+                const filePath = doneMatch[1].trim();
+                await sendMessageSafe(from, { text: `✅ *YT Download Complete!* Sending file...` });
+                await sendFileToUser(from, currentSession, filePath);
+            } else {
+                const errOut = (output || (err && err.message) || 'Unknown error').trim().slice(0, 3000);
+                await sendMessageSafe(from, { text: `❌ *YT Download Failed:*\n\`\`\`\n${errOut}\n\`\`\`` });
+            }
+        });
+        taskObj.process = child;
+    };
+
     if (!sock.authState.creds.registered && phoneNumber) {
         setTimeout(async () => {
             try {
@@ -368,7 +407,9 @@ async function startBot() {
                                        cleanText.includes('Step 1: Select Provider') ||
                                        cleanText.includes('Step 2: Select Model') ||
                                        cleanText.includes('Browser Output:') ||
-                                       cleanText.includes('Browser Screenshot Result');
+                                       cleanText.includes('Browser Screenshot Result') ||
+                                       cleanText.includes('YT MODE') ||
+                                       cleanText.includes('YT Download');
                     if (isBotReply) continue;
                 }
 
@@ -387,6 +428,9 @@ async function startBot() {
                                    `• Format: \`.get <save_path>\` or type \`.get\`\n\n` +
                                    `🌐 *5. BROWSE MODE (Web Screenshot Controls)*\n` +
                                    `• Format: \`.brows <url> -p <pct> -d <delay>\`\n\n` +
+                                   `🎬 *6. YT MODE (YouTube Downloader)*\n` +
+                                   `• Format: \`.yt <youtube_url>\` or type \`.yt\`\n` +
+                                   `• Downloads to \`Downloads/yt-videos\` & auto-sends the file\n\n` +
                                    `⚙️ *Task Control:*\n` +
                                    `• \`.pro\` - Check active background tasks\n` +
                                    `• \`.kill\` - Stop running processes\n` +
@@ -472,6 +516,20 @@ async function startBot() {
                         continue;
                     }
                     await processBrowsingCommand(from, currentSession, browsCmd);
+                    continue;
+                }
+
+                if (text === '.yt' || text.startsWith('.yt ')) {
+                    const ytCmd = text.slice(3).trim();
+                    currentSession.mode = 'yt';
+                    if (!ytCmd) {
+                        await sendMessageSafe(from, {
+                            text: `🎬 *YT MODE ACTIVATED*\n\n` +
+                                  `👉 Send a YouTube video/shorts URL to download & receive it as a file.`
+                        });
+                        continue;
+                    }
+                    await processYtCommand(from, currentSession, ytCmd);
                     continue;
                 }
 
@@ -593,6 +651,11 @@ async function startBot() {
 
                 if (currentSession.mode === 'brows') {
                     await processBrowsingCommand(from, currentSession, text);
+                    continue;
+                }
+
+                if (currentSession.mode === 'yt') {
+                    await processYtCommand(from, currentSession, text);
                     continue;
                 }
 
