@@ -124,6 +124,19 @@ async function waitForIdle(timeoutMs = 30000) {
     await waitFor(s => (s.content.text || '').includes('AGENT MODE ACTIVATED'), 10000, '.agent activation');
     check('.agent activates agent mode', () => assert(allText().includes('AGENT MODE ACTIVATED')));
 
+    // 1b. pin the Stub provider for this chat — the bot's auto-pick would
+    // otherwise select the first provider with a real API key (e.g. a live
+    // LLM), and the stub-specific assertions below would not hold.
+    sent.length = 0;
+    send('.model');
+    const setupMenu = await waitFor(s => (s.content.text || '').includes('Step 1: Select Provider'), 15000, 'setup provider menu');
+    const setupStubLine = setupMenu.content.text.split('\n').find(l => l.includes('Stub'));
+    assert(setupStubLine, 'Stub provider not in setup menu: ' + setupMenu.content.text);
+    send(setupStubLine.match(/\*(\d+)\.\*/)[1]);
+    await waitFor(s => (s.content.text || '').includes('Step 2: Select Model'), 10000, 'setup model menu');
+    send('1');
+    await waitFor(s => (s.content.text || '').includes('Model Selected Successfully'), 10000, 'setup model selected');
+
     // 2. .agent <task> -> stub provider runs, output arrives exactly once
     sent.length = 0;
     send('.agent create a hello file');
